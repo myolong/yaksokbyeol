@@ -95,3 +95,10 @@ textarea{min-height:80px;resize:vertical}
 ul.plain{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.5}
 ul.plain li{display:flex;gap:10px}
 ul.plain li::before{content:"·";color:var(--green);font-weight:700}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bubble{max-width:82%;text-align:left;border:0;padding:10px 12px;font-size:15px;line-height:1.55;cursor:pointer;background:#fff;color:var(--ink);border-radius:14px 14px 14px 4px;box-shadow:0 1px 2px rgba(60,40,20,.08);white-space:pre-wrap;word-break:break-word}
+.bubble.mine{background:var(--green);color:#fff;border-radius:14px 14px 4px 14px}
+.composer{display:flex;flex-direction:column;gap:8px;background:#fff;border-radius:18px;padding:12px;box-shadow:0 1px 2px rgba(60,40,20,.06)}
+.composer textarea{min-height:64px;background:var(--bg)}
+.tabs a{position:relative}
+.tabs a.badge::after{content:"";position:absolute;top:6px;left:calc(50% + 8px);width:8px;height:8px;border-radius:50%;background:var(--amber)}

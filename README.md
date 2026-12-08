@@ -7,9 +7,13 @@
 - 월간 요약: 약속 대비 이행률, 밀린 양육비 합계.
 - 데이터는 이 휴대폰(브라우저 localStorage)에만 저장돼요. 서버로 보내지 않아요.
 
+- 함께 쓰기(출시 기념 무료): 초대 링크, 수정·삭제 안 되는 대화(보낸·읽은 시각, 이어진 고유번호), 보내기 전 말투 점검, 일정 변경 제안→수락→달력 반영.
+  서버에는 함께 쓰기 대화·변경 기록·기본 약속만 저장(가족당 Durable Object, SQLite). 양육비 금액·혼자 기록·아이 정보는 보내지 않음.
+
 ## 구조
 - `public/` 정적 웹앱(PWA). 빌드 단계 없음.
-- `wrangler.jsonc` Cloudflare Workers 정적 자산 배포 설정. main에 push하면 Workers Builds가 배포.
+- `src/index.js` Worker(/api/*)와 Durable Object `Family`.
+- `wrangler.jsonc` Cloudflare Workers 설정. main에 push하면 Workers Builds가 배포.
 
 ## 로컬 실행
 ```

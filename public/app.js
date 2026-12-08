@@ -61,48 +61,45 @@
 
   // ---------- 약속 계산 ----------
   // 면접교섭: firstVisit부터 cycle일마다 시작, lengthDays일 뒤 종료(0이면 당일)
-  function visitStartFor(date) {
-    var s = db.setup;
-    if (!s) return null;
-    var first = parse(s.firstVisit);
-    var diff = dayDiff(first, date);
-    if (diff < 0) return null;
-    var k = Math.floor(diff / s.cycle);
-    var start = addDays(first, k * s.cycle);
-    if (dayDiff(start, date) <= s.lengthDays) return start;
-    return null;
-  }
-  function visitsStartingIn(from, to) {
+  // 함께 쓰기에서 수락된 변경 제안(overrides)이 있으면 그 회차만 옮기거나 취소한다.
+  // 회차 객체: { key: 원래 시작일, start: Date, startTime, endTime, len, moved }
+  function overrides() { return (db.family && db.family.overrides) || {}; }
+  function allVisits(from, to) {
     var s = db.setup, out = [];
-    if (!s) return out;
-    var first = parse(s.firstVisit);
-    var k = Math.max(0, Math.ceil(dayDiff(first, from) / s.cycle));
-    for (var d = addDays(first, k * s.cycle); dayDiff(d, to) >= 0; d = addDays(d, s.cycle)) out.push(d);
+    if (!s || !s.firstVisit) return out;
+    var first = parse(s.firstVisit), ov = overrides();
+    var a = addDays(from, -40), b = addDays(to, 40);
+    var k = Math.max(0, Math.ceil(dayDiff(first, a) / s.cycle));
+    for (var d = addDays(first, k * s.cycle); dayDiff(d, b) >= 0; d = addDays(d, s.cycle)) {
+      var key = iso(d), o = ov[key];
+      if (o && o.cancel) continue;
+      var v = { key: key, start: d, startTime: s.startTime, endTime: s.endTime, len: s.lengthDays, moved: false };
+      if (o) { v.start = parse(o.date); v.startTime = o.startTime; v.endTime = o.endTime; v.moved = true; }
+      if (dayDiff(v.start, to) >= 0 && dayDiff(from, addDays(v.start, v.len)) >= 0) out.push(v);
+    }
+    out.sort(function (x, y) { return x.start - y.start; });
     return out;
   }
+  function visitAt(date) {
+    var l = allVisits(date, date);
+    return l.length ? l[0] : null;
+  }
+  function visitsStartingIn(from, to) {
+    return allVisits(from, to).filter(function (v) { return dayDiff(from, v.start) >= 0 && dayDiff(v.start, to) >= 0; });
+  }
   function nextVisit(after) {
-    var s = db.setup;
-    if (!s) return null;
-    var first = parse(s.firstVisit);
-    if (dayDiff(first, after) < 0) return first;
-    var k = Math.floor(dayDiff(first, after) / s.cycle) + 1;
-    return addDays(first, k * s.cycle);
+    var l = visitsStartingIn(addDays(after, 1), addDays(after, 70));
+    return l.length ? l[0] : null;
   }
   function prevVisit(before) {
-    var s = db.setup;
-    if (!s) return null;
-    var first = parse(s.firstVisit);
-    var diff = dayDiff(first, before);
-    if (diff <= 0) return null;
-    var k = Math.floor((diff - 1) / s.cycle);
-    return addDays(first, k * s.cycle);
+    var l = visitsStartingIn(addDays(before, -70), addDays(before, -1));
+    return l.length ? l[l.length - 1] : null;
   }
-  function visitText(start) {
-    var s = db.setup;
-    var end = addDays(start, s.lengthDays);
-    var a = fmtMD(start) + '(' + DOW[start.getDay()] + ') ' + s.startTime;
-    if (s.lengthDays === 0) return a + ' ~ ' + s.endTime;
-    return a + ' ~ ' + fmtMD(end) + '(' + DOW[end.getDay()] + ') ' + s.endTime;
+  function visitText(v) {
+    var end = addDays(v.start, v.len);
+    var a = fmtMD(v.start) + '(' + DOW[v.start.getDay()] + ') ' + v.startTime;
+    if (v.len === 0) return a + ' ~ ' + v.endTime;
+    return a + ' ~ ' + fmtMD(end) + '(' + DOW[end.getDay()] + ') ' + v.endTime;
   }
   function ruleText() {
     var s = db.setup;
@@ -149,7 +146,7 @@
     var due = dayDiff(from, to) >= 0 ? visitsStartingIn(from, to) : [];
     var kept = 0, unrec = 0;
     due.forEach(function (d) {
-      var r = db.visits[iso(d)];
+      var r = db.visits[d.key];
       if (!r) unrec++;
       else if (r.s === 'kept' || r.s === 'late') kept++;
     });
@@ -187,8 +184,8 @@
   }
 
   // ---------- 오늘 ----------
-  function visitCard(start, title) {
-    var key = iso(start);
+  function visitCard(v, title) {
+    var key = v.key, start = v.start;
     var r = db.visits[key];
     var s = db.setup;
     var canRecord = dayDiff(start, today()) >= 0;
@@ -199,7 +196,7 @@
     }).join('');
     return '<section class="card">' +
       '<p class="label"><span class="dot"></span>' + esc(title) + '</p>' +
-      '<p class="big">' + esc(visitText(start)) + '</p>' +
+      '<p class="big">' + esc(visitText(v)) + '</p>' + (v.moved ? '<p class="small">함께 쓰기에서 변경 합의된 일정이에요</p>' : '') +
       '<p class="desc">' + esc(s.otherLabel) + ' 집' + (s.place ? ' · 인계 장소: ' + esc(s.place) : '') + '</p>' +
       (canRecord
         ? '<p style="font-size:13px;font-weight:500;margin-top:4px">약속이 지켜졌나요?</p><div class="grid3">' + btns + '</div>' +
@@ -228,7 +225,7 @@
 
   function renderToday() {
     var s = db.setup, t = today();
-    var cur = visitStartFor(t);
+    var cur = visitAt(t);
     var parts = [];
     parts.push('<div class="head"><div><p class="eyebrow">' + fmtMDW(t) + '</p><h1>오늘, ' + esc(josa(s.childName || '아이', '은', '는')) + '</h1></div>' +
       '<a class="pill" href="#/settings" aria-label="협의서와 설정">설정</a></div>');
@@ -236,10 +233,10 @@
     if (cur) parts.push(visitCard(cur, '면접교섭 약속 · 오늘'));
     else {
       var pv = prevVisit(t);
-      if (pv && !db.visits[iso(pv)]) parts.push(visitCard(pv, '지난 약속 · 아직 기록 안 됨'));
+      if (pv && dayDiff(pv.start, t) >= 0 && !db.visits[pv.key]) parts.push(visitCard(pv, '지난 약속 · 아직 기록 안 됨'));
       var nv = nextVisit(t);
       if (nv) {
-        var dd = dayDiff(t, nv);
+        var dd = dayDiff(t, nv.start);
         parts.push('<section class="card"><p class="label"><span class="dot"></span>다음 면접교섭</p>' +
           '<p class="big">' + (dd === 1 ? '내일' : dd + '일 뒤') + ', ' + esc(visitText(nv)) + '</p>' +
           '<p class="desc">' + esc(s.otherLabel) + ' 집' + (s.place ? ' · 인계 장소: ' + esc(s.place) : '') + '</p></section>');
@@ -269,16 +266,16 @@
     for (var i = 0; i < firstDow; i++) cells.push('<span></span>');
     for (var d = 1; d <= n; d++) {
       var date = new Date(y, m - 1, d, 12);
-      var vs = visitStartFor(date);
+      var vs = visitAt(date);
       var cls = ['d'];
       if (date.getDay() === 0) cls.push('sun');
       var mk = '';
       if (vs) {
         cls.push('visit');
-        var off = dayDiff(vs, date);
+        var off = dayDiff(vs.start, date);
         if (off === 0 || date.getDay() === 0) cls.push('vs');
-        if (off === db.setup.lengthDays || date.getDay() === 6) cls.push('ve');
-        var r = db.visits[iso(vs)];
+        if (off === vs.len || date.getDay() === 6) cls.push('ve');
+        var r = db.visits[vs.key];
         if (off === 0 && r) mk = '<span class="mk" aria-hidden="true">' + STATUS[r.s].mark + '</span>';
       }
       if (hasSupport() && d === payDay(y, m) && dayDiff(parse(db.setup.supportStart + '-01'), date) >= 0) cls.push('pay');
@@ -301,7 +298,7 @@
 
   function openDay(dateStr) {
     var date = parse(dateStr);
-    var vs = visitStartFor(date);
+    var vs = visitAt(date);
     var key = ym(date);
     var isPay = hasSupport() && date.getDate() === payDay(date.getFullYear(), date.getMonth() + 1) && dayDiff(parse(db.setup.supportStart + '-01'), date) >= 0;
     var html = '<div class="row"><h2>' + fmtMDW(date) + '</h2><button class="btn" data-close style="min-height:44px">닫기</button></div>';
@@ -415,18 +412,331 @@
       });
   }
 
-  // ---------- 대화(유료 안내) ----------
-  function renderChat() {
-    view.innerHTML =
-      '<div><p class="eyebrow">함께 쓰기 (유료)</p><h1>고칠 수 없는 대화</h1></div>' +
-      '<ul class="plain">' +
+  // ---------- 함께 쓰기: 초대, 고칠 수 없는 대화, 일정 변경 제안 ----------
+  // 서버에는 함께 쓰기를 시작한 뒤의 대화·변경 제안과 기본 약속(아이 이름, 교대 일정)만 간다.
+  // 양육비 금액, 혼자 남긴 기록, 아이 정보는 보내지 않는다.
+  var HARSH = ['가만 안', '가만두지', '진짜 왜', '맨날', '도대체', '똑바로', '책임져', '정신 차', '어이없', '미쳤', '짜증', '네가 뭔데', '니가', '너 때문', '당신 때문', '한심', '거짓말', '고소할', '신고할', '두고 봐', '애 아빠라는', '애 엄마라는', '제정신'];
+  function harsh(text) {
+    return HARSH.filter(function (w) { return text.indexOf(w) >= 0; });
+  }
+  function myLabel() { return db.setup && db.setup.otherLabel === '엄마' ? '아빠' : '엄마'; }
+  function sharedSchedule() {
+    var s = db.setup;
+    return { childName: s.childName, otherLabel: s.otherLabel, cycle: s.cycle, firstVisit: s.firstVisit, startTime: s.startTime, endTime: s.endTime, lengthDays: s.lengthDays, place: s.place };
+  }
+  function api(method, path, body) {
+    var f = db.family;
+    var headers = { 'content-type': 'application/json' };
+    if (f && f.token) headers.authorization = 'Bearer ' + f.token;
+    return fetch(path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) { var e = new Error(d.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+        return d;
+      });
+    });
+  }
+  function famPath(p) { return '/api/families/' + db.family.id + p; }
+  function joined() { return db.family && db.family.members && db.family.members.length >= 2; }
+  function computeOverrides() {
+    var ov = {};
+    (db.family.proposals || []).forEach(function (p) { if (p.status === 'accepted') ov[p.payload.key] = p.payload; });
+    db.family.overrides = ov;
+  }
+  var syncing = false;
+  function sync() {
+    if (!db.family || !db.family.token || syncing) return Promise.resolve();
+    syncing = true;
+    var f = db.family;
+    return api('GET', famPath('/state?since=' + (f.lastSeq || 0))).then(function (d) {
+      f.members = d.members; f.me = d.me; f.proposals = d.proposals;
+      f.messages = (f.messages || []).concat(d.messages || []);
+      if (f.messages.length) f.lastSeq = f.messages[f.messages.length - 1].seq;
+      var reads = {};
+      (d.reads || []).forEach(function (r) { reads[r.seq] = r.read_at; });
+      f.messages.forEach(function (m) { if (reads[m.seq]) m.read_at = reads[m.seq]; });
+      computeOverrides();
+      save();
+      syncing = false;
+      updateBadge();
+    }).catch(function (e) {
+      syncing = false;
+      if (e.status === 401 || e.status === 404) { f.lost = true; save(); }
+      throw e;
+    });
+  }
+  function unread() {
+    var f = db.family;
+    if (!f || !f.me) return 0;
+    return (f.messages || []).filter(function (m) { return m.seq > (f.seenSeq || 0) && m.sender !== f.me.id && m.sender !== 0; }).length;
+  }
+  function updateBadge() {
+    var a = tabs.querySelector('[data-tab=chat]');
+    var n = unread();
+    a.classList.toggle('badge', n > 0 && route() !== 'chat');
+    a.setAttribute('aria-label', n > 0 ? '대화, 새 메시지 ' + n + '개' : '대화');
+  }
+  function hm(isoStr) { var d = new Date(isoStr); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function fullTime(isoStr) { var d = new Date(isoStr); return d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+
+  function introHtml() {
+    return '<ul class="plain">' +
       '<li>보낸 시각과 읽은 시각이 남고, 수정·삭제가 안 돼요</li>' +
-      '<li>일정 변경은 한쪽이 제안하고 상대가 수락해야 확정돼요</li>' +
-      '<li>보내기 전에 날 선 표현이 있으면 알려 드려요. 내용은 직접 고치세요</li>' +
-      '<li>학원비·병원비 영수증을 약속한 비율로 나눠 요청해요</li></ul>' +
-      '<section class="card soft"><h2>상대 부모를 초대하면 시작돼요</h2>' +
-      '<p class="desc">부모 1인 월 6,900원 또는 연 59,000원. 상대가 초대를 수락하기 전에는 상대 정보를 서버에 저장하지 않아요.</p>' +
-      '<button class="btn primary" data-soon>초대 링크 만들기</button></section>';
+      '<li>일정 변경은 한쪽이 제안하고 상대가 수락해야 달력에 반영돼요</li>' +
+      '<li>보내기 전에 날 선 표현이 있으면 알려 드려요. 문장은 직접 고쳐요</li></ul>';
+  }
+  function consentHtml() {
+    return '<label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.55;color:var(--sub)">' +
+      '<input type="checkbox" id="agreeSrv" style="width:22px;min-height:22px;height:22px;margin-top:1px;flex:none">' +
+      '<span>함께 쓰기를 하면 대화, 일정 변경 기록, 기본 약속(아이 이름·교대 일정)이 서버에 저장돼요. 양육비 금액과 혼자 남긴 기록은 보내지 않아요. <a href="/privacy.html" target="_blank" rel="noopener">개인정보 처리방침</a>에 동의해요.</span></label>';
+  }
+  function inviteLink() {
+    var f = db.family;
+    return location.origin + '/#/join/' + f.id + '.' + f.invite.code;
+  }
+
+  function renderChat() {
+    var f = db.family;
+    if (!f) {
+      view.innerHTML = '<div><p class="eyebrow">함께 쓰기</p><h1>고칠 수 없는 대화</h1></div>' + introHtml() +
+        '<section class="card soft"><div class="row"><h2>상대 부모를 초대하면 시작돼요</h2></div>' +
+        '<p class="desc"><b>출시 기념으로 지금은 무료예요.</b> 유료로 바뀌기 전에 미리 알려 드릴게요.</p>' +
+        consentHtml() + '<button class="btn primary" id="mkInvite">초대 링크 만들기</button></section>';
+      view.querySelector('#mkInvite').addEventListener('click', function () {
+        if (!view.querySelector('#agreeSrv').checked) return toast('서버 저장 안내에 동의해 주세요');
+        var btn = this; btn.disabled = true;
+        api('POST', '/api/families', { label: myLabel(), schedule: sharedSchedule() }).then(function (d) {
+          db.family = { id: d.familyId, token: d.token, memberId: d.memberId, invite: d.invite, members: [{ id: d.memberId, label: myLabel() }], messages: [], proposals: [], lastSeq: 0, consentAt: new Date().toISOString() };
+          save(); render();
+        }).catch(function () { btn.disabled = false; toast('연결이 안 돼요. 잠시 뒤 다시 해 주세요'); });
+      });
+      return;
+    }
+    if (f.lost) {
+      view.innerHTML = '<div><p class="eyebrow">함께 쓰기</p><h1>연결이 끊겼어요</h1></div>' +
+        '<section class="card"><p class="desc">이 대화방에 더 이상 들어갈 수 없어요. 상대가 대화방을 정리했거나 이 기기의 연결 정보가 바뀌었을 수 있어요.</p>' +
+        '<button class="btn outline" id="forget">이 기기에서 대화방 지우기</button></section>';
+      view.querySelector('#forget').addEventListener('click', function () { db.family = null; save(); render(); });
+      return;
+    }
+    if (!joined()) {
+      var has = f.invite && f.invite.code && new Date(f.invite.expiresAt) > new Date();
+      view.innerHTML = '<div><p class="eyebrow">함께 쓰기</p><h1>상대를 기다리는 중</h1></div>' +
+        '<section class="card"><h2>초대 링크</h2>' +
+        (has ? '<p class="desc" style="word-break:break-all;background:var(--soft);padding:10px 12px;border-radius:10px;font-size:13px">' + esc(inviteLink()) + '</p>' +
+          '<p class="small">' + fmtMD(new Date(f.invite.expiresAt)) + '까지 한 번 쓸 수 있어요. 카카오톡이나 문자로 상대에게 보내 주세요.</p>' +
+          '<div class="grid2"><button class="btn primary" id="share">보내기</button><button class="btn outline" id="copy">링크 복사</button></div>'
+          : '<p class="desc">초대 링크가 만료됐어요.</p>') +
+        '<button class="btn link" id="renew">새 링크 만들기</button></section>' +
+        '<section class="card soft"><p class="desc">상대가 링크를 열고 수락하면 여기에서 대화와 일정 변경 제안을 쓸 수 있어요.</p>' +
+        '<button class="btn" id="refresh">수락했는지 확인하기</button></section>' + leaveHtml();
+      if (has) {
+        view.querySelector('#share').addEventListener('click', function () {
+          var text = (db.setup.childName ? db.setup.childName + ' ' : '') + '약속 달력을 같이 쓰자고 초대했어요. 약속별에서 열어 주세요.';
+          if (navigator.share) navigator.share({ title: '약속별 초대', text: text, url: inviteLink() }).catch(function () {});
+          else copyText(inviteLink());
+        });
+        view.querySelector('#copy').addEventListener('click', function () { copyText(inviteLink()); });
+      }
+      view.querySelector('#renew').addEventListener('click', function () {
+        api('POST', famPath('/invite')).then(function (d) { f.invite = d; save(); render(); toast('새 링크를 만들었어요'); }).catch(function () { toast('연결이 안 돼요'); });
+      });
+      view.querySelector('#refresh').addEventListener('click', function () { sync().then(function () { render(); if (!joined()) toast('아직 수락 전이에요'); }).catch(function () { render(); }); });
+      bindLeave();
+      return;
+    }
+    renderThread();
+  }
+  function leaveHtml() { return '<button class="btn link" id="leave" style="color:var(--red)">함께 쓰기 그만두기</button>'; }
+  function bindLeave() {
+    var b = view.querySelector('#leave');
+    if (!b) return;
+    b.addEventListener('click', function () {
+      sheet('<h2>함께 쓰기를 그만둘까요?</h2><p class="desc">이 기기에서 대화방에 더 이상 들어갈 수 없어요. 이미 보낸 메시지는 고칠 수 없는 기록이라, 상대가 남아 있으면 상대 쪽에는 그대로 남아요. 두 사람 모두 그만두면 서버의 대화 기록이 모두 지워져요.</p>' +
+        '<button class="btn danger" id="yesLeave">그만두기</button><button class="btn" data-close>취소</button>', function (el, close) {
+          el.querySelector('#yesLeave').addEventListener('click', function () {
+            api('POST', famPath('/leave')).catch(function () {}).then(function () { db.family = null; save(); close(); render(); toast('함께 쓰기를 그만뒀어요'); });
+          });
+        });
+    });
+  }
+  function copyText(t) {
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('링크를 복사했어요'); }, function () { toast('복사가 안 돼요. 길게 눌러 복사해 주세요'); });
+    else toast('길게 눌러 복사해 주세요');
+  }
+
+  function propText(p) {
+    var orig = parse(p.key);
+    var a = fmtMD(orig) + '(' + DOW[orig.getDay()] + ') 약속';
+    if (p.cancel) return a + ' 취소';
+    return a + ' → ' + visitText({ start: parse(p.date), startTime: p.startTime, endTime: p.endTime, len: db.setup.lengthDays });
+  }
+  var STATUS_TXT = { pending: '답을 기다리는 중', accepted: '수락됨 · 달력에 반영', declined: '거절됨', withdrawn: '제안 철회' };
+
+  function renderThread() {
+    var f = db.family, me = f.me ? f.me.id : f.memberId;
+    var other = (f.members || []).filter(function (m) { return m.id !== me; })[0];
+    var pmap = {};
+    (f.proposals || []).forEach(function (p) { pmap[p.created_seq] = p; });
+    var lastDay = '';
+    var items = (f.messages || []).map(function (m) {
+      var out = '';
+      var day = new Date(m.sent_at);
+      var dk = iso(day);
+      if (dk !== lastDay) { out += '<p class="small" style="text-align:center">' + fmtMDW(day) + '</p>'; lastDay = dk; }
+      if (m.kind === 'system') return out + '<p class="small" style="text-align:center">' + esc(m.body) + '</p>';
+      if (m.kind === 'decision') {
+        var dd = JSON.parse(m.body);
+        return out + '<p class="small" style="text-align:center">' + (m.sender === me ? '내가' : esc(other ? other.label : '상대') + '가') + ' 제안을 ' + ({ accepted: '수락했어요', declined: '거절했어요', withdrawn: '철회했어요' }[dd.status] || '') + ' · ' + hm(m.sent_at) + '</p>';
+      }
+      var mine = m.sender === me;
+      var meta = '보냄 ' + hm(m.sent_at) + ' · ' + (m.read_at ? '읽음 ' + hm(m.read_at).split(' ')[1] : (mine ? '아직 안 읽음' : '')) + ' · #' + m.hash.slice(0, 4);
+      if (m.kind === 'proposal') {
+        var p = pmap[m.seq], pl = JSON.parse(m.body);
+        var st = p ? p.status : 'pending';
+        var acts = '';
+        if (p && st === 'pending') {
+          acts = mine ? '<button class="btn" data-withdraw="' + p.id + '" style="min-height:44px">제안 철회</button>'
+            : '<div class="grid2"><button class="btn primary" data-accept="' + p.id + '" style="min-height:44px">수락</button><button class="btn" data-decline="' + p.id + '" style="min-height:44px">거절</button></div>';
+        }
+        return out + '<div style="display:flex;flex-direction:column;align-items:center">' +
+          '<div class="card" style="padding:14px;gap:8px;width:100%;max-width:320px">' +
+          '<p class="small">' + (mine ? '내가 보낸' : esc(other ? other.label : '상대') + '가 보낸') + ' 일정 변경 제안</p>' +
+          '<p style="font-size:15px;font-weight:700;line-height:1.45">' + esc(propText(pl)) + '</p>' +
+          (pl.note ? '<p class="desc">' + esc(pl.note) + '</p>' : '') +
+          '<span class="tag ' + (st === 'accepted' ? 'ok' : st === 'pending' ? 'warn' : 'none') + '" style="align-self:flex-start">' + STATUS_TXT[st] + '</span>' + acts +
+          '</div><button class="btn link" data-msg="' + m.seq + '" style="min-height:32px;font-size:11px;color:var(--muted)">' + meta + '</button></div>';
+      }
+      return out + '<div style="display:flex;flex-direction:column;align-items:' + (mine ? 'flex-end' : 'flex-start') + '">' +
+        '<button data-msg="' + m.seq + '" class="bubble' + (mine ? ' mine' : '') + '">' + esc(m.body) + '</button>' +
+        '<p class="small" style="margin:4px 4px 0;font-size:11px">' + meta + '</p></div>';
+    }).join('');
+    view.innerHTML =
+      '<div class="head"><div><p class="eyebrow">' + esc(other ? other.label : '상대') + '와의 대화</p><h1>고칠 수 없는 대화</h1></div>' +
+      '<span class="pill lock" style="color:var(--green-d);background:var(--green-l)">' + LOCK + '수정·삭제 불가</span></div>' +
+      '<div id="thread" style="display:flex;flex-direction:column;gap:12px">' + (items || '<p class="desc">첫 메시지를 보내 보세요. 보낸 뒤에는 고칠 수 없어요.</p>') + '</div>' +
+      '<div id="warn"></div>' +
+      '<form id="cf" class="composer"><label for="ct" class="sr">메시지</label>' +
+      '<textarea id="ct" rows="2" maxlength="2000" placeholder="메시지 입력 (보낸 뒤에는 고칠 수 없어요)">' + esc(f.draft || '') + '</textarea>' +
+      '<div class="grid2"><button type="button" class="btn outline" id="propose">일정 변경 제안</button><button class="btn primary" type="submit">보내기</button></div></form>' +
+      '<div class="row"><button class="btn link" id="verify">기록이 바뀌지 않았는지 확인</button>' + leaveHtml() + '</div>';
+    f.seenSeq = f.lastSeq || 0; save(); updateBadge();
+    var ct = view.querySelector('#ct');
+    ct.addEventListener('input', function () { f.draft = ct.value; save(); view.querySelector('#warn').innerHTML = ''; });
+    view.querySelector('#cf').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var text = ct.value.trim();
+      if (!text) return;
+      var hits = harsh(text);
+      if (hits.length && !f.warnedFor) {
+        f.warnedFor = text;
+        view.querySelector('#warn').innerHTML = '<section class="card" style="background:#FBF3E8;border:1px solid #EBCFAE;box-shadow:none">' +
+          '<h2 style="color:#7A4A1E">보내기 전에 한 번만 볼까요?</h2>' +
+          '<p class="desc">“' + esc(hits.join('”, “')) + '” 부분이 상대에게 날 서게 들릴 수 있어요. 보낸 뒤에는 고칠 수 없어요. 고치고 싶으면 위 칸에서 직접 고쳐 주세요.</p>' +
+          '<button class="btn" id="sendAnyway">그대로 보내기</button></section>';
+        view.querySelector('#sendAnyway').addEventListener('click', function () { doSend(text); });
+        return;
+      }
+      doSend(text);
+    });
+    function doSend(text) {
+      f.warnedFor = null;
+      api('POST', famPath('/messages'), { text: text }).then(function () {
+        f.draft = ''; save(); return sync();
+      }).then(render).catch(function () { toast('보내지 못했어요. 연결을 확인해 주세요'); });
+    }
+    view.querySelector('#propose').addEventListener('click', openPropose);
+    view.querySelector('#verify').addEventListener('click', function () {
+      api('GET', famPath('/verify')).then(function (d) {
+        toast(d.ok ? '메시지 ' + d.count + '개, 바뀐 곳 없어요' : d.brokenAt + '번째 메시지부터 기록이 맞지 않아요');
+      }).catch(function () { toast('연결이 안 돼요'); });
+    });
+    bindLeave();
+    var th = view.querySelector('#thread');
+    if (th.lastElementChild) th.lastElementChild.scrollIntoView({ block: 'end' });
+  }
+
+  function decide(id, accept, withdraw) {
+    api('POST', famPath('/proposals/' + id), { accept: accept && !withdraw }).then(sync).then(function () {
+      render(); toast(withdraw ? '제안을 철회했어요' : accept ? '수락했어요. 달력에 반영됐어요' : '거절했어요');
+    }).catch(function () { toast('처리하지 못했어요'); });
+  }
+
+  function openMsg(seq) {
+    var m = (db.family.messages || []).filter(function (x) { return x.seq === +seq; })[0];
+    if (!m) return;
+    sheet('<div class="row"><h2>이 메시지는 고칠 수 없어요</h2><button class="btn" data-close style="min-height:44px">닫기</button></div>' +
+      '<section class="card"><p class="desc">보낸 시각 ' + fullTime(m.sent_at) + '<br>읽은 시각 ' + (m.read_at ? fullTime(m.read_at) : '아직 안 읽음') + '<br>순번 ' + m.seq + '번째</p>' +
+      '<p class="small" style="word-break:break-all">고유번호 ' + m.hash + '<br>앞 메시지 번호 ' + (m.prev_hash === 'genesis' ? '없음 (첫 메시지)' : m.prev_hash) + '</p>' +
+      '<p class="small">메시지마다 앞 메시지와 이어진 고유번호가 붙어서, 한 글자라도 바뀌면 번호가 맞지 않아요.</p></section>');
+  }
+
+  function openPropose() {
+    var t = today();
+    var ups = visitsStartingIn(t, addDays(t, 90)).filter(function (v) { return !v.moved; }).slice(0, 8);
+    if (!ups.length) return toast('앞으로 90일 안에 바꿀 약속이 없어요');
+    var s = db.setup;
+    sheet('<div class="row"><h2>일정 변경 제안</h2><button class="btn" data-close style="min-height:44px">닫기</button></div>' +
+      '<form id="pf" class="card" style="gap:14px">' +
+      '<div class="field"><label for="pk">바꿀 약속</label><select id="pk">' + ups.map(function (v) { return '<option value="' + v.key + '">' + esc(visitText(v)) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="seg" role="radiogroup"><label><input type="radio" name="pt" value="move" checked><span>날짜·시각 바꾸기</span></label><label><input type="radio" name="pt" value="cancel"><span>이번 회차 취소</span></label></div>' +
+      '<div id="mv" style="display:flex;flex-direction:column;gap:14px">' +
+      '<div class="field"><label for="pd2">새 시작일</label><input id="pd2" type="date" value="' + ups[0].key + '"></div>' +
+      '<div class="grid2"><div class="field"><label for="ps">시작 시각</label><input id="ps" type="time" value="' + s.startTime + '"></div>' +
+      '<div class="field"><label for="pe">끝나는 시각</label><input id="pe" type="time" value="' + s.endTime + '"></div></div></div>' +
+      '<div class="field"><label for="pn">사유 (선택)</label><input id="pn" maxlength="300" placeholder="예: 학교 행사가 있어서요"></div>' +
+      '<p class="small">상대가 수락하면 두 사람 달력에 같이 반영되고, 제안과 답은 대화에 그대로 남아요.</p>' +
+      '<button class="btn primary" type="submit">제안 보내기</button></form>', function (el, close) {
+        var pk = el.querySelector('#pk'), pd = el.querySelector('#pd2');
+        pk.addEventListener('change', function () { pd.value = pk.value; });
+        Array.prototype.forEach.call(el.querySelectorAll('input[name=pt]'), function (r) {
+          r.addEventListener('change', function () { el.querySelector('#mv').style.display = r.value === 'cancel' && r.checked ? 'none' : 'flex'; });
+        });
+        el.querySelector('#pf').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var cancel = el.querySelector('input[name=pt]:checked').value === 'cancel';
+          var body = { key: pk.value, cancel: cancel, note: el.querySelector('#pn').value.trim() };
+          if (!cancel) { body.date = pd.value; body.startTime = el.querySelector('#ps').value; body.endTime = el.querySelector('#pe').value; }
+          api('POST', famPath('/proposals'), body).then(sync).then(function () { close(); render(); toast('제안을 보냈어요'); }).catch(function () { toast('보내지 못했어요'); });
+        });
+      });
+  }
+
+  // 초대 받은 쪽: #/join/<familyId>.<code>
+  function renderJoin() {
+    var arg = (location.hash.split('/')[2] || '').split('.');
+    var fid = arg[0], code = arg[1];
+    if (!/^[0-9a-f]{32}$/.test(fid || '') || !code) { view.innerHTML = '<h1>초대 링크가 올바르지 않아요</h1>'; return; }
+    if (db.family && db.family.id === fid) { location.hash = '#/chat'; return; }
+    view.innerHTML = '<div><p class="eyebrow">약속별 초대</p><h1>확인하는 중이에요</h1></div>';
+    api('GET', '/api/families/' + fid + '/peek?code=' + encodeURIComponent(code)).then(function (d) {
+      view.innerHTML = '<div><p class="eyebrow">약속별 초대</p><h1>' + esc(d.inviter) + '가 ' + (d.childName ? esc(josa(d.childName, '이', '')) + ' ' : '') + '약속 달력을<br>함께 쓰자고 했어요</h1></div>' +
+        '<p class="desc">약속별은 이혼 후 두 집에서 아이를 키우는 부모를 위한 기록장이에요. 수락하면 같은 약속 달력을 보고, 고칠 수 없는 대화로 이야기할 수 있어요.</p>' +
+        introHtml() +
+        (db.family ? '<p class="desc" style="color:var(--red)">이 기기는 이미 다른 대화방에 연결돼 있어요. 수락하면 그 연결은 이 기기에서 지워져요.</p>' : '') +
+        '<section class="card soft">' + consentHtml() + '<button class="btn primary" id="doJoin">초대 수락하기</button></section>';
+      view.querySelector('#doJoin').addEventListener('click', function () {
+        if (!view.querySelector('#agreeSrv').checked) return toast('서버 저장 안내에 동의해 주세요');
+        var btn = this; btn.disabled = true;
+        db.family = null;
+        api('POST', '/api/families/' + fid + '/join', { code: code }).then(function (r) {
+          var sc = r.schedule || {};
+          var old = db.setup || {};
+          db.setup = {
+            childName: sc.childName || old.childName || '', otherLabel: sc.otherLabel, cycle: sc.cycle, firstVisit: sc.firstVisit,
+            startTime: sc.startTime, endTime: sc.endTime, lengthDays: sc.lengthDays, place: sc.place,
+            supportAmount: old.supportAmount || 0, supportDay: old.supportDay || 25, supportStart: old.supportStart || ym(today())
+          };
+          db.family = { id: fid, token: r.token, memberId: r.memberId, members: [], messages: [], proposals: [], lastSeq: 0, consentAt: new Date().toISOString() };
+          save();
+          return sync();
+        }).then(function () { toast('함께 쓰기를 시작했어요'); location.hash = '#/chat'; })
+          .catch(function () { btn.disabled = false; toast('수락하지 못했어요. 잠시 뒤 다시 해 주세요'); });
+      });
+    }).catch(function () {
+      view.innerHTML = '<div><p class="eyebrow">약속별 초대</p><h1>이 초대 링크는 쓸 수 없어요</h1></div>' +
+        '<p class="desc">이미 쓰였거나 7일이 지나 만료됐어요. 초대한 분께 새 링크를 부탁해 주세요.</p>' +
+        '<a class="btn primary" href="#/today">약속별 둘러보기</a>';
+    });
   }
 
   // ---------- 아이 ----------
@@ -515,6 +825,7 @@
       e.preventDefault();
       var f = e.target.elements;
       var sa = Math.max(0, Math.round(+f.supportAmount.value || 0));
+      var prevSetup = db.setup;
       db.setup = {
         childName: f.childName.value.trim(),
         otherLabel: f.otherLabel.value,
@@ -528,8 +839,15 @@
         supportDay: Math.min(31, Math.max(1, +f.supportDay.value || 1)),
         supportStart: f.supportStart.value || ym(today())
       };
+      if (db.family && joined() && prevSetup) {
+        // 함께 쓰는 중에는 교대 일정을 혼자 바꾸지 않는다 (변경 제안으로)
+        ['otherLabel', 'cycle', 'firstVisit', 'startTime', 'endTime', 'lengthDays'].forEach(function (k) { db.setup[k] = prevSetup[k]; });
+        toast('함께 쓰는 중에는 일정을 대화 탭의 변경 제안으로 바꿔요');
+      } else if (db.family && db.family.token) {
+        api('POST', famPath('/schedule'), { schedule: sharedSchedule() }).catch(function () {});
+      }
       save();
-      toast(isFirst ? '약속 달력을 만들었어요' : '저장했어요');
+      if (!(db.family && joined() && prevSetup)) toast(isFirst ? '약속 달력을 만들었어요' : '저장했어요');
       location.hash = isFirst ? '#/calendar' : '#/today';
     });
   }
@@ -578,17 +896,17 @@
   }
 
   // ---------- 라우터 ----------
-  var ROUTES = { today: renderToday, calendar: renderCalendar, money: renderMoney, chat: renderChat, kid: renderKid, settings: renderSettings, setup: renderSetup };
+  var ROUTES = { join: renderJoin, today: renderToday, calendar: renderCalendar, money: renderMoney, chat: renderChat, kid: renderKid, settings: renderSettings, setup: renderSetup };
   function route() {
-    var r = (location.hash.replace(/^#\/?/, '') || 'today').split('?')[0];
-    if (!db.setup && r !== 'setup') r = 'setup';
+    var r = (location.hash.replace(/^#\/?/, '') || 'today').split('?')[0].split('/')[0];
+    if (!db.setup && r !== 'setup' && r !== 'join') r = 'setup';
     if (!ROUTES[r]) r = 'today';
     return r;
   }
   var lastRoute = null;
   function render() {
     var r = route();
-    tabs.classList.toggle('hidden', r === 'setup');
+    tabs.classList.toggle('hidden', r === 'setup' || r === 'join');
     Array.prototype.forEach.call(tabs.querySelectorAll('a'), function (a) {
       if (a.dataset.tab === r) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
@@ -596,6 +914,24 @@
     if (r !== lastRoute) { window.scrollTo(0, 0); view.focus({ preventScroll: true }); lastRoute = r; }
   }
   window.addEventListener('hashchange', render);
+  // 대화 탭을 보고 있으면 8초마다, 아니면 1분마다 새 메시지·수락 여부를 가져온다
+  var pollT = 0;
+  setInterval(function () {
+    if (!db.family || !db.family.token || db.family.lost || document.hidden) return;
+    var onChat = route() === 'chat';
+    pollT += 8;
+    if (!onChat && pollT < 60) return;
+    pollT = 0;
+    var before = db.family.lastSeq + ':' + JSON.stringify((db.family.proposals || []).map(function (p) { return p.status; })) + ':' + (db.family.members || []).length;
+    var reads = (db.family.messages || []).filter(function (m) { return m.read_at; }).length;
+    sync().then(function () {
+      var after = db.family.lastSeq + ':' + JSON.stringify((db.family.proposals || []).map(function (p) { return p.status; })) + ':' + (db.family.members || []).length;
+      var reads2 = (db.family.messages || []).filter(function (m) { return m.read_at; }).length;
+      if ((before !== after || reads !== reads2) && !document.querySelector('.sheet-bg') && !(document.activeElement && document.activeElement.id === 'ct')) render();
+      else if (before !== after && route() !== 'chat') render();
+    }).catch(function () {});
+  }, 8000);
+  if (db.family && db.family.token) sync().then(function () { if (route() !== 'setup') render(); }).catch(function () {});
 
   view.addEventListener('click', function (e) {
     var b;
@@ -603,7 +939,10 @@
     if ((b = e.target.closest('[data-memo]'))) return openMemo(b.dataset.memo);
     if ((b = e.target.closest('[data-pay]'))) return openPay(b.dataset.pay);
     if ((b = e.target.closest('[data-day]'))) return openDay(b.dataset.day);
-    if ((b = e.target.closest('[data-soon]'))) return toast('함께 쓰기는 준비 중이에요');
+    if ((b = e.target.closest('[data-msg]'))) return openMsg(b.dataset.msg);
+    if ((b = e.target.closest('[data-accept]'))) return decide(b.dataset.accept, true);
+    if ((b = e.target.closest('[data-decline]'))) return decide(b.dataset.decline, false);
+    if ((b = e.target.closest('[data-withdraw]'))) return decide(b.dataset.withdraw, false, true);
     if ((b = e.target.closest('[data-cal]'))) {
       calCursor.m += +b.dataset.cal;
       if (calCursor.m < 1) { calCursor.m = 12; calCursor.y--; }
@@ -627,5 +966,5 @@
   }
 
   // 테스트용 노출 (기능에는 영향 없음)
-  window.__yaksok = { visitStartFor: visitStartFor, arrears: arrears, monthVisitStats: monthVisitStats, parse: parse, iso: iso, db: function () { return db; } };
+  window.__yaksok = { visitAt: visitAt, allVisits: allVisits, arrears: arrears, monthVisitStats: monthVisitStats, parse: parse, iso: iso, db: function () { return db; } };
 })();

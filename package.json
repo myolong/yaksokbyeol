@@ -1,0 +1,20 @@
+{
+  "name": "yaksokbyeol",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/myolong/yaksokbyeol.git"
+  },
+  "bugs": {
+    "url": "https://github.com/myolong/yaksokbyeol/issues"
+  },
+  "homepage": "https://github.com/myolong/yaksokbyeol#readme",
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  },
+  "private": true
+}
