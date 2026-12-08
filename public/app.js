@@ -490,7 +490,7 @@
     return '<form id="sf" style="display:flex;flex-direction:column;gap:16px">' +
       '<section class="card" style="gap:14px"><h2>아이와 상대 부모</h2>' +
       '<div class="field"><label for="cn">아이 이름 (별명도 괜찮아요)</label><input id="cn" name="childName" maxlength="20" value="' + esc(s.childName || '') + '" placeholder="예: 서윤"></div>' +
-      '<div class="field"><label>아이가 가는 집</label>' + seg('otherLabel', [['아빠', '아빠 집'], ['엄마', '엄마 집']], s.otherLabel || '아빠') + '</div></section>' +
+      '<div class="field"><label>아이와 따로 사는 부모</label><p class="hint">면접교섭 날 아이가 만나러 가는 쪽이에요.</p>' + seg('otherLabel', [['아빠', '아빠'], ['엄마', '엄마']], s.otherLabel || '아빠') + '</div></section>' +
 
       '<section class="card" style="gap:14px"><h2>면접교섭 약속</h2><p class="small">협의서나 조정조서에 적힌 대로 넣어 주세요.</p>' +
       '<div class="field"><label>얼마나 자주</label>' + seg('cycle', [[7, '매주'], [14, '격주'], [28, '4주마다']], cyc) + '</div>' +
