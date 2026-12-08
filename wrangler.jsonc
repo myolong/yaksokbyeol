@@ -3,6 +3,7 @@
   "name": "yaksokbyeol",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
