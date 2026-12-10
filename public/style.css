@@ -102,3 +102,8 @@ ul.plain li::before{content:"·";color:var(--green);font-weight:700}
 .composer textarea{min-height:64px;background:var(--bg)}
 .tabs a{position:relative}
 .tabs a.badge::after{content:"";position:absolute;top:6px;left:calc(50% + 8px);width:8px;height:8px;border-radius:50%;background:var(--amber)}
+.list.months{padding:4px 18px}
+.month{padding:12px 0;border-bottom:1px solid #F0EAE0;display:flex;flex-direction:column;gap:4px}
+.month:last-child{border-bottom:0}
+.entry{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:44px;background:var(--bg);border:0;border-radius:10px;padding:8px 12px;text-align:left;font-size:14px;cursor:pointer;color:var(--ink)}
+.entry b{white-space:nowrap}

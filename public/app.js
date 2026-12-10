@@ -21,6 +21,8 @@
       var d = JSON.parse(raw);
       var b = blank();
       for (var k in b) if (d[k] === undefined) d[k] = b[k];
+      // 예전 형식(달마다 하나)을 목록으로 바꾼다
+      Object.keys(d.payments).forEach(function (k) { if (!Array.isArray(d.payments[k])) d.payments[k] = [d.payments[k]]; });
       return d;
     } catch (e) {
       return blank();
@@ -128,7 +130,8 @@
     }
     return out;
   }
-  function paidFor(key) { var p = db.payments[key]; return p ? p.amount : 0; }
+  function pays(key) { var p = db.payments[key]; return !p ? [] : Array.isArray(p) ? p : [p]; }
+  function paidFor(key) { return pays(key).reduce(function (a, e) { return a + (e.amount || 0); }, 0); }
   function arrears(upTo) {
     var total = 0, list = [];
     monthsOwed(upTo || today()).forEach(function (k) {
@@ -209,10 +212,10 @@
     var t = today();
     var key = ym(t);
     var due = dueDate(key);
-    var paid = db.payments[key];
+    var list = pays(key), paid = paidFor(key);
     var state;
-    if (paid && paid.amount >= db.setup.supportAmount) state = '<span class="tag ok">' + fmtMD(parse(paid.date)) + ' 받음</span>';
-    else if (paid) state = '<span class="tag warn">' + won(paid.amount) + ' 일부 받음</span>';
+    if (paid >= db.setup.supportAmount) state = '<span class="tag ok">' + fmtMD(parse(list[list.length - 1].date)) + ' 받음</span>';
+    else if (paid > 0) state = '<span class="tag warn">' + won(paid) + ' 일부 받음</span>';
     else if (dayDiff(due, t) > 0) state = '<span class="tag bad">' + dayDiff(due, t) + '일 지남</span>';
     else state = '<span class="small">' + due.getDate() + '일 예정</span>';
     return '<section class="card">' +
@@ -304,9 +307,8 @@
     var html = '<div class="row"><h2>' + fmtMDW(date) + '</h2><button class="btn" data-close style="min-height:44px">닫기</button></div>';
     if (vs) html += visitCard(vs, '면접교섭 약속');
     if (isPay) {
-      var p = db.payments[key];
       html += '<section class="card"><p class="label"><span class="dot g"></span>양육비 날</p><p class="big">' + monthLabel(key) + ' ' + won(db.setup.supportAmount) + '</p>' +
-        (p ? '<p class="desc">' + fmtMD(parse(p.date)) + '에 ' + won(p.amount) + ' 받음</p>' : '') +
+        pays(key).map(function (e) { return '<p class="desc">' + fmtMD(parse(e.date)) + '에 ' + won(e.amount) + ' 받음</p>'; }).join('') +
         '<button class="btn outline" data-pay="' + key + '">입금 기록하기</button></section>';
     }
     if (!vs && !isPay) html += '<p class="desc">이날은 약속이 없어요.</p>';
@@ -318,6 +320,20 @@
   }
 
   // ---------- 돈 ----------
+  // 입금은 달마다 여러 번 쌓인다: db.payments['2026-12'] = [{date, amount, memo, at}, ...]
+  function monthsShown(t) {
+    var set = {};
+    monthsOwed(t).forEach(function (k) { set[k] = 1; });
+    Object.keys(db.payments).forEach(function (k) { if (pays(k).length) set[k] = 1; });
+    return Object.keys(set).sort().reverse();
+  }
+  function payRow(k, e, i) {
+    var due = dueDate(k), late = dayDiff(due, parse(e.date));
+    return '<button class="entry" data-entry="' + k + '|' + i + '">' +
+      '<span>' + fmtMD(parse(e.date)) + ' 입금' + (late > 0 ? ' <span class="small">(' + late + '일 늦음)</span>' : '') +
+      (e.memo ? '<span class="small" style="display:block">' + esc(e.memo) + '</span>' : '') + '</span>' +
+      '<b>' + won(e.amount) + '</b></button>';
+  }
   function renderMoney() {
     if (!hasSupport()) {
       view.innerHTML = '<div><p class="eyebrow">양육비 기록</p><h1>양육비</h1></div>' +
@@ -325,37 +341,33 @@
         '<a class="btn primary" href="#/settings">협의서 내용 넣기</a></section>' + reportCard();
       return;
     }
-    var t = today();
-    var owed = monthsOwed(t);
+    var t = today(), amt = db.setup.supportAmount;
     var yr = t.getFullYear();
-    var yrOwed = owed.filter(function (k) { return k.indexOf(yr + '-') === 0; });
-    var promised = yrOwed.length * db.setup.supportAmount;
-    var got = yrOwed.reduce(function (a, k) { return a + Math.min(paidFor(k), db.setup.supportAmount); }, 0);
+    var months = monthsShown(t);
+    var yrMonths = months.filter(function (k) { return k.indexOf(yr + '-') === 0; });
+    var promised = yrMonths.length * amt;
+    var got = yrMonths.reduce(function (a, k) { return a + Math.min(paidFor(k), amt); }, 0);
     var ar = arrears(t);
-    var items = owed.slice().reverse().slice(0, 24).map(function (k) {
-      var p = db.payments[k], due = dueDate(k), tag;
-      if (p && p.amount >= db.setup.supportAmount) {
-        var late = dayDiff(due, parse(p.date));
-        tag = '<span class="tag ok">' + won(p.amount) + ' 받음</span>';
-        var sub = fmtMD(parse(p.date)) + ' 입금' + (late > 0 ? ' (' + late + '일 늦음)' : '');
-      } else if (p) {
-        tag = '<span class="tag warn">' + won(p.amount) + ' 일부</span>';
-        sub = fmtMD(parse(p.date)) + ' 입금 · ' + won(db.setup.supportAmount - p.amount) + ' 부족';
-      } else {
-        tag = '<span class="tag bad">못 받음</span>';
-        sub = '입금 기록 없음 · ' + fmtMD(due) + ' 예정이었음';
-      }
-      return '<button class="item" data-pay="' + k + '">' +
-        '<span><span style="display:block;font-size:15px;font-weight:500">' + ymParse(k).y + '년 ' + monthLabel(k) + '</span><span class="small">' + sub + '</span></span>' + tag + '</button>';
+    var groups = months.slice(0, 36).map(function (k) {
+      var list = pays(k), paid = paidFor(k), due = dueDate(k), tag;
+      if (paid >= amt) tag = '<span class="tag ok">다 받음</span>';
+      else if (paid > 0) tag = '<span class="tag warn">' + won(amt - paid) + ' 부족</span>';
+      else if (dayDiff(due, t) > 0) tag = '<span class="tag bad">못 받음</span>';
+      else tag = '<span class="tag none">' + due.getDate() + '일 예정</span>';
+      return '<section class="month">' +
+        '<div class="row"><p style="font-size:15px;font-weight:700">' + ymParse(k).y + '년 ' + monthLabel(k) + '</p>' + tag + '</div>' +
+        (list.length ? list.map(function (e, i) { return payRow(k, e, i); }).join('')
+          : '<p class="small" style="padding:8px 0 2px">입금 기록 없음 · ' + fmtMD(due) + ' 예정' + (dayDiff(due, t) > 0 ? '이었음' : '') + '</p>') +
+        '</section>';
     }).join('');
     view.innerHTML =
       '<div><p class="eyebrow">양육비 기록</p><h1>' + yr + '년 양육비</h1></div>' +
       '<section class="card dark"><div class="grid2">' +
-      '<div class="stat"><p class="k">약속 금액 (날짜 지난 달)</p><p class="v">' + won(promised) + '</p></div>' +
+      '<div class="stat"><p class="k">약속 금액 (' + yrMonths.length + '개월)</p><p class="v">' + won(promised) + '</p></div>' +
       '<div class="stat"><p class="k">받은 금액</p><p class="v">' + won(got) + '</p></div></div>' +
       '<div class="row" style="border-top:1px solid rgba(255,255,255,.25);padding-top:10px;font-size:14px"><span>밀린 금액 (전체)</span><b>' + won(ar.total) + '</b></div></section>' +
-      '<button class="btn primary" data-pay="' + ym(t) + '">이번 달 입금 기록하기</button>' +
-      (items ? '<div class="list">' + items + '</div>' : '<p class="desc">아직 납부일이 지난 달이 없어요.</p>') +
+      '<button class="btn primary" data-pay="' + ym(t) + '">입금 기록하기</button>' +
+      (groups ? '<div class="list months">' + groups + '</div>' : '<p class="desc">아직 기록이 없어요. 입금되면 위 버튼으로 남겨 주세요.</p>') +
       reportCard();
   }
   function reportCard() {
@@ -364,27 +376,56 @@
       '<p class="small">리포트를 증거로 쓸 수 있는지는 법원이 판단해요.</p></section>';
   }
 
-  function openPay(key) {
-    var p = db.payments[key] || {};
-    var due = dueDate(key);
-    var t = today();
-    var defDate = p.date || iso(dayDiff(due, t) >= 0 ? t : due);
-    sheet('<div class="row"><h2>' + ymParse(key).y + '년 ' + monthLabel(key) + ' 입금 기록</h2><button class="btn" data-close style="min-height:44px">닫기</button></div>' +
+  function monthOptions(sel) {
+    var st = ymParse(db.setup.supportStart), t = today();
+    var end = { y: t.getFullYear(), m: t.getMonth() + 2 };
+    if (end.m > 12) { end.m = 1; end.y++; }
+    var out = [], y = st.y, m = st.m;
+    for (var g = 0; g < 240; g++) {
+      out.push(y + '-' + pad(m));
+      if (y === end.y && m === end.m) break;
+      m++; if (m > 12) { m = 1; y++; }
+    }
+    if (out.indexOf(sel) < 0) out.push(sel);
+    return out.sort().reverse().map(function (k) {
+      return '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + ymParse(k).y + '년 ' + monthLabel(k) + '</option>';
+    }).join('');
+  }
+  // idx가 없으면 새 입금을 추가, 있으면 그 기록을 고치거나 지운다
+  function openPay(key, idx) {
+    var editing = idx != null;
+    var e = editing ? pays(key)[idx] : null;
+    var remain = Math.max(0, db.setup.supportAmount - paidFor(key));
+    sheet('<div class="row"><h2>' + (editing ? '입금 기록 고치기' : '입금 기록하기') + '</h2><button class="btn" data-close style="min-height:44px">닫기</button></div>' +
       '<form id="payf" class="card" style="gap:14px">' +
-      '<div class="field"><label for="pd">입금된 날짜</label><input id="pd" type="date" required value="' + defDate + '"></div>' +
-      '<div class="field"><label for="pa">입금된 금액(원)</label><input id="pa" type="number" inputmode="numeric" min="0" step="1" required value="' + (p.amount != null ? p.amount : db.setup.supportAmount) + '"></div>' +
-      '<div class="field"><label for="pm">메모 (선택)</label><input id="pm" maxlength="200" value="' + esc(p.memo || '') + '" placeholder="예: 두 번에 나눠 입금"></div>' +
+      '<div class="field"><label for="pk">어느 달 양육비인가요</label><select id="pk"' + (editing ? ' disabled' : '') + '>' + monthOptions(key) + '</select></div>' +
+      '<div class="field"><label for="pd">입금된 날짜</label><input id="pd" type="date" required value="' + (e ? e.date : iso(today())) + '"></div>' +
+      '<div class="field"><label for="pa">입금된 금액(원)</label><input id="pa" type="number" inputmode="numeric" min="1" step="1" required value="' + (e ? e.amount : (remain || db.setup.supportAmount)) + '"></div>' +
+      '<div class="field"><label for="pm">메모 (선택)</label><input id="pm" maxlength="200" value="' + esc(e ? e.memo : '') + '" placeholder="예: 학원비 포함, 두 번에 나눠 입금"></div>' +
       '<button class="btn primary" type="submit">저장</button>' +
-      (db.payments[key] ? '<button class="btn danger" type="button" id="pdel">이 기록 지우기</button>' : '') +
+      (editing ? '<button class="btn danger" type="button" id="pdel">이 기록 지우기</button>' : '') +
       '</form>', function (el, close) {
-        el.querySelector('#payf').addEventListener('submit', function (e) {
-          e.preventDefault();
-          var amt = Math.max(0, Math.round(+el.querySelector('#pa').value || 0));
-          db.payments[key] = { date: el.querySelector('#pd').value, amount: amt, memo: el.querySelector('#pm').value.trim(), at: new Date().toISOString() };
-          save(); close(); render(); toast('입금 기록을 남겼어요');
+        var pk = el.querySelector('#pk'), pa = el.querySelector('#pa');
+        if (!editing) pk.addEventListener('change', function () {
+          var r = Math.max(0, db.setup.supportAmount - paidFor(pk.value));
+          pa.value = r || db.setup.supportAmount;
+        });
+        el.querySelector('#payf').addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var amt = Math.max(0, Math.round(+pa.value || 0));
+          if (!amt) return toast('금액을 넣어 주세요');
+          var rec = { date: el.querySelector('#pd').value, amount: amt, memo: el.querySelector('#pm').value.trim(), at: new Date().toISOString() };
+          if (editing) { rec.at = e.at; rec.editedAt = new Date().toISOString(); db.payments[key][idx] = rec; }
+          else { var k = pk.value; db.payments[k] = pays(k).concat([rec]); }
+          Object.keys(db.payments).forEach(function (k) { db.payments[k].sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }); });
+          save(); close(); render(); toast(editing ? '고쳤어요' : '입금 기록을 남겼어요');
         });
         var del = el.querySelector('#pdel');
-        if (del) del.addEventListener('click', function () { delete db.payments[key]; save(); close(); render(); toast('기록을 지웠어요'); });
+        if (del) del.addEventListener('click', function () {
+          db.payments[key].splice(idx, 1);
+          if (!db.payments[key].length) delete db.payments[key];
+          save(); close(); render(); toast('기록을 지웠어요');
+        });
       });
   }
 
@@ -938,6 +979,7 @@
     if ((b = e.target.closest('[data-visit]'))) return setVisit(b.dataset.visit, b.dataset.s);
     if ((b = e.target.closest('[data-memo]'))) return openMemo(b.dataset.memo);
     if ((b = e.target.closest('[data-pay]'))) return openPay(b.dataset.pay);
+    if ((b = e.target.closest('[data-entry]'))) { var pe = b.dataset.entry.split('|'); return openPay(pe[0], +pe[1]); }
     if ((b = e.target.closest('[data-day]'))) return openDay(b.dataset.day);
     if ((b = e.target.closest('[data-msg]'))) return openMsg(b.dataset.msg);
     if ((b = e.target.closest('[data-accept]'))) return decide(b.dataset.accept, true);
